@@ -83,13 +83,15 @@ fn decoder_info_survives_render_jobs_cache_and_eviction() {
     job.source = SourceRef::File {
         path: "synthetic.arw".into(),
         max_edge: 64,
-        loader: Some(Arc::new(move |_, _| {
+        loader: Some(Arc::new(move |_, _, _| {
             let mut image = Rgb32f::new(64, 64);
             image.data.fill([0.1; 3]);
             Ok((image, loaded_info.clone()))
         })),
         fallback: None,
         denoise: None,
+        camera_profile: None,
+        outliers: false,
         reduced: None,
     };
     job.info = SourceInfo::default(); // Header facts cannot override decoder facts.
@@ -105,6 +107,45 @@ fn decoder_info_survives_render_jobs_cache_and_eviction() {
     assert_eq!(r.rendered.unwrap().image.data, again.rendered.unwrap().image.data);
     s.media.forget(id);
     assert!(s.media.get_source(id, r.level).is_none());
+}
+
+/// A read-only render (`photo.vectorscope`) of a raw whose as-shot white the catalog has wrong changes nothing and
+/// keeps no source, so the next ordinary render chooses to decode the file again and learns it; once the catalog is
+/// right, a read keeps the source it decoded and the next render reuses it.
+#[test]
+fn a_read_leaves_the_as_shot_white_to_the_next_render() {
+    let mut s = crate::Session::new();
+    let id = s.catalog.alloc_photo_id();
+    let mut p = Photo::new(id, Source::File { path: "/photos/DSC00002.ARW".into() }, "DSC00002.ARW", "ARW", 64, 64, "2026-01-01T00:00:00");
+    p.kind = MediaKind::Raw;
+    p.meta.camera = "SONY ILCE-7M3".into();
+    p.as_shot_wb = Some((6500.0, 0.0));
+    p.develop = Arc::new(lightcraft_develop::DevelopSettings::for_raw(6500.0, 0.0));
+    s.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+    let decoded = SourceInfo { raw: true, as_shot_temp: 4986.0, as_shot_tint: -2.0, ..Default::default() };
+    // each render picks its own source; a file it chose to decode is read through a stand-in decoder
+    let render = |s: &mut crate::Session| {
+        let mut job = s.render_job(id, 64, 64, false, true).unwrap();
+        let info = decoded.clone();
+        let SourceRef::File { loader, .. } = &mut job.source else {
+            return (false, job.run());
+        };
+        *loader = Some(Arc::new(move |_, _, _| Ok((Rgb32f::new(64, 64), info.clone()))));
+        (true, job.run())
+    };
+    let (decoded_first, read) = render(&mut s);
+    assert!(decoded_first, "the read decodes the file");
+    s.cache_source_read_only(&read);
+    assert_eq!(s.catalog.photo(id).unwrap().as_shot_wb, Some((6500.0, 0.0)), "a read writes nothing");
+    let (decoded_again, shown) = render(&mut s);
+    assert!(decoded_again, "the next render finds no kept source and decodes the file");
+    s.accept(&shown);
+    assert_eq!(s.catalog.photo(id).unwrap().as_shot_wb, Some((4986.0, -2.0)), "and learns the as-shot white");
+    s.media.clear_sources();
+    let (_, again) = render(&mut s);
+    s.cache_source_read_only(&again);
+    let (decoded_again, _) = render(&mut s);
+    assert!(!decoded_again, "with nothing left to learn, a read keeps its source and the next render reuses it");
 }
 
 /// Issue #730: an ILCE-7M3 ARW from an older catalog (white balance relative to the as-shot look, 6500 / 0 as
@@ -143,9 +184,11 @@ fn old_relative_white_balance_on_a_kelvin_camera_keeps_its_look_and_learns_the_a
     job.source = SourceRef::File {
         path: "/photos/DSC00001.ARW".into(),
         max_edge: 64,
-        loader: Some(Arc::new(move |_, _| Ok((loaded_pixels.clone(), loaded_info.clone())))),
+        loader: Some(Arc::new(move |_, _, _| Ok((loaded_pixels.clone(), loaded_info.clone())))),
         fallback: None,
         denoise: None,
+        camera_profile: None,
+        outliers: false,
         reduced: None,
     };
     let undo_before = s.undo.len();
@@ -639,4 +682,20 @@ fn an_export_develops_from_a_source_twice_its_size() {
         assert!(job.level.max_edge() >= 2 * edge, "{edge} px export from {:?}", job.level);
     }
     assert_eq!(s.render_job(id, 1600, 1600, false, true).unwrap().level, SourceLevel::Preview, "a view keeps the preview");
+}
+
+#[test]
+fn a_thumbnail_is_cut_from_the_decoded_full_source() {
+    let mut s = crate::Session::new();
+    let p = Photo::new(PhotoId(1), Source::File { path: "/nowhere/a.ARW".into() }, "a.ARW", "ARW", 2400, 1600, "");
+    s.catalog.apply(lightcraft_catalog::Op::AddPhoto { photo: Box::new(p.clone()) }).unwrap();
+    s.media.insert(p.id, SourceLevel::Full, Arc::new(Rgb32f::from_fn(2400, 1600, |x, _| [x as f32 / 2400.0, 0.5, 0.25])));
+    let job = s.thumb_job(p.id, 512).unwrap();
+    assert!(matches!(job.source, SourceRef::Fit { .. }));
+    let r = job.run();
+    let thumb = r.rendered.as_ref().unwrap();
+    assert_eq!((thumb.image.width, thumb.image.height), (512, 341));
+    s.accept(&r);
+    let cached = s.media.get(p.id, SourceLevel::Thumb).unwrap();
+    assert_eq!((cached.width, cached.height), (512, 341), "a thumbnail-sized source is kept, not the full source");
 }
