@@ -728,6 +728,43 @@ fn naming_a_face_in_the_loupe() {
     assert!(h.app.ui.name_edit.is_none());
 }
 
+/// A face box too small to hold its × still has one, beside it, and it removes the box; of two overlapping boxes,
+/// the one the pointer is on (the smaller) is the one its controls act on.
+#[test]
+fn a_small_or_covered_face_box_can_be_removed() {
+    use lightcraft_catalog::Op;
+    let mut h = demo([1400.0, 900.0]);
+    let t = Duration::from_secs(10);
+    let id = h.app.session.active().unwrap();
+    let face = |x0, y0, x1, y1, name: &str| lightcraft_meta::Region {
+        rect: lightcraft_geom::Rect { x0, y0, x1, y1 },
+        kind: lightcraft_meta::RegionKind::Face,
+        name: Some(name.into()),
+        description: None,
+    };
+    let mut meta = h.app.session.catalog.photo(id).unwrap().meta.clone();
+    // a big box, a tiny one inside it, and a tiny one on its own
+    meta.regions = vec![face(0.2, 0.2, 0.6, 0.7, "Big"), face(0.40, 0.40, 0.41, 0.41, "Inside"), face(0.80, 0.30, 0.81, 0.31, "Small")];
+    h.app.session.commit("setup", Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
+    h.request("ui.set", json!({"view": "detail", "right": "none"}), t);
+    h.app.ui.face_boxes = true;
+    h.settle(SETTLE);
+    let names =
+        |h: &Headless| -> Vec<String> { h.app.session.catalog.photo(id).unwrap().meta.regions.iter().filter_map(|r| r.name.clone()).collect() };
+    for (x, y, gone) in [(0.805, 0.305, "Small"), (0.405, 0.405, "Inside")] {
+        h.request("ui.pointer", json!({"events": [{"kind": "move", "x": x, "y": y}]}), t);
+        h.step();
+        h.step();
+        let index = names(&h).iter().position(|n| n == gone).unwrap();
+        let r = h.request("ui.clickWidget", json!({"id": format!("regionRemove:{index}")}), t);
+        assert_eq!(r["ok"], true, "{gone}: {r}");
+        h.step();
+        h.step();
+        assert!(!names(&h).iter().any(|n| n == gone), "{gone} is still there: {:?}", names(&h));
+    }
+    assert_eq!(names(&h), ["Big"]);
+}
+
 /// Adding a face model: the dialog shows the file's terms, the model is installed only once they are
 /// accepted, and a file LightCraft cannot use only says why.
 #[test]
@@ -1080,7 +1117,7 @@ fn person_more_confirms_all_above_with_one_undo_step() {
     let page = crate::panels::person::PersonPage {
         name: "Jane Doe".into(),
         total: 1,
-        confirmed: vec![crate::panels::person::Face { photo: ids[0].0, index: 0, rect: region(None).rect, score: 0.0 }],
+        confirmed: vec![crate::panels::person::Face { photo: ids[0].0, index: 0, rect: region(None).rect, score: 0.0 }].into(),
         more: ids[1..6]
             .iter()
             .zip([0.95, 0.80, 0.80, 0.80, 0.60])
@@ -1088,9 +1125,11 @@ fn person_more_confirms_all_above_with_one_undo_step() {
             .collect(),
         ready: true,
         pending: 0,
+        ..Default::default()
     };
     let set_page = |h: &mut Headless| {
-        h.app.caches.person_page = Some(("Jane Doe".into(), h.app.session.catalog.revision, h.app.caches.faces_indexed, 0.0, Arc::new(page.clone())));
+        h.app.caches.person_page =
+            Some(("Jane Doe".into(), h.app.session.catalog.revision, h.app.session.face_index_generation(), 0.0, Arc::new(page.clone())));
         h.step();
     };
     h.app.ui.dismissed_faces.insert((ids[4].0, 0));
@@ -1863,7 +1902,7 @@ fn return_confirms_the_one_field_dialogs() {
         }
         assert_eq!(h.app.ui.dialog, None, "Return confirmed the dialog ({typed})");
     };
-    confirm(&mut h, Dialog::NewAlbum { name: String::new(), folder: false, parent: None, include_selected: true }, "Weddings");
+    confirm(&mut h, Dialog::NewAlbum { name: String::new(), folder: false, parent: None, include_selected: true, ids: None }, "Weddings");
     assert!(album(&h, "Weddings").is_some(), "New Album");
     confirm(&mut h, Dialog::RenameAlbum { id: garden, name: "Garden".into() }, "Flowers");
     assert_eq!(album(&h, "Flowers"), Some(garden), "Rename Album");
@@ -1964,6 +2003,96 @@ fn rename_dialog_renames_the_selection() {
     h.settle(SETTLE);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn export_previous_keeps_the_open_dialog_and_its_draft_in_the_headless_host() {
+    use crate::state::Dialog;
+
+    let base = tempfile::tempdir().unwrap();
+    let mut h = demo([1400.0, 900.0]);
+    h.app.session.last_export = Some(json!({"dir": base.path().join("missing"), "format": "png"}));
+    h.app.run("dialog.export", json!({})).unwrap();
+    let Some(Dialog::Export { dir, .. }) = &mut h.app.ui.dialog else { panic!("expected Export") };
+    *dir = "unsaved folder".into();
+    let err = h.app.run("app.exportPrevious", json!({})).unwrap_err();
+    assert!(err.contains("Close the open dialog"), "{err}");
+    assert!(matches!(&h.app.ui.dialog, Some(Dialog::Export { dir, .. }) if dir == "unsaved folder"));
+    h.app.ui.dialog = None;
+    assert_eq!(h.app.run("app.exportPrevious", json!({})).unwrap()["dialog"], "export");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn export_previous_without_a_photo_does_not_open_a_folder_prompt() {
+    let base = tempfile::tempdir().unwrap();
+    let app = LightcraftApp::new(lightcraft_engine::Session::new(), crate::Services::default());
+    let mut h = Headless::new(app, [1400.0, 900.0], 1.0);
+    h.app.session.last_export = Some(json!({"dir": base.path().join("missing"), "format": "png"}));
+    assert_eq!(h.app.run("app.exportPrevious", json!({})).unwrap_err(), "no photo selected");
+    assert!(h.app.ui.dialog.is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_renamed_export_folder_prompts_for_a_replacement() {
+    use crate::state::Dialog;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let base = tempfile::tempdir().unwrap();
+    let previous = base.path().join("exports");
+    std::fs::create_dir(&previous).unwrap();
+    std::fs::rename(&previous, base.path().join("renamed")).unwrap();
+
+    let wrote = Arc::new(AtomicBool::new(false));
+    let writer = wrote.clone();
+    let services = crate::Services {
+        write: Some(Box::new(move |_, _| {
+            writer.store(true, Ordering::Relaxed);
+            Ok(())
+        })),
+        ..Default::default()
+    };
+    let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), services);
+    app.session.last_export = Some(json!({"dir": previous.to_str().unwrap(), "format": "png", "width": 32}));
+    let visible = app.session.visible_cloned();
+    let first = visible[0];
+    app.run("library.select", json!({"ids": [first.0]})).unwrap();
+
+    let started = app.run("app.exportPrevious", json!({})).unwrap();
+    assert_eq!(started["background"], true);
+    app.run("library.select", json!({"ids": [visible[1].0]})).unwrap();
+    let busy = app.run("app.exportPrevious", json!({})).unwrap_err();
+    assert!(busy.contains("already being checked"), "{busy}");
+    let rows = app.session.activity.list();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].kind, rows[0].label.as_str(), rows[0].total), ("export", "Checking previous export folder", 0));
+    assert!(!rows[0].cancellable);
+
+    let ctx = egui::Context::default();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.ui.dialog.is_none() && Instant::now() < deadline {
+        crate::tasks::poll(&mut app, &ctx);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!wrote.load(Ordering::Relaxed), "no files go to the old folder");
+    assert!(app.session.activity.list().is_empty());
+    assert!(matches!(&app.ui.dialog, Some(Dialog::Export { opts, dir, photos: Some((library, ids)), .. })
+            if dir.is_empty() && opts.format == lightcraft_engine::export::ExportFormat::Png
+                && *library == app.session.library_generation() && ids.as_slice() == [first]));
+    let mut draft = app.ui.dialog.take().unwrap();
+    let replacement = base.path().join("renamed");
+    let Dialog::Export { dir, .. } = &mut draft else { panic!("expected the replacement Export dialog") };
+    *dir = replacement.to_string_lossy().into_owned();
+    let original = std::path::Path::new(&app.session.catalog.photo(first).unwrap().file_name).file_stem().unwrap().to_string_lossy().into_owned();
+    let result = crate::dialogs::confirm_dialog(&mut app, &draft).unwrap();
+    let files = result["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert!(files[0]["path"].as_str().is_some_and(|path| path.ends_with(&format!("{original}.png"))), "{files:?}");
+    assert!(wrote.load(Ordering::Relaxed));
+    app.run("dialog.export", json!({})).unwrap();
+    assert!(matches!(&app.ui.dialog, Some(Dialog::Export { dir, photos: None, .. }) if std::path::Path::new(dir) == replacement));
+}
+
 /// The Export dialog hands its batch to a worker thread: the UI keeps drawing frames, shows
 /// progress, and reports the result when the files are written.
 #[test]
@@ -2058,7 +2187,9 @@ fn an_automation_rights_override_does_not_prefill_the_export_dialog() {
         sink.lock().map_err(|e| e.to_string())?.push(b.to_vec());
         Ok(())
     }));
-    let p = json!({"dir": "/lc-rights-out", "longEdge": 48, "quality": 77, "rights": {"creator": "Studio X"}});
+    // Export with Previous only repeats an export whose folder still exists; the writer is a fake, so nothing goes in it.
+    let out = tempfile::tempdir().unwrap();
+    let p = json!({"dir": out.path().to_str().unwrap(), "longEdge": 48, "quality": 77, "rights": {"creator": "Studio X"}});
     let r = h.request("engine.execute", json!({"command": "app.export", "params": p}), t);
     assert_eq!(r["ok"], true, "{r}");
     let creator = |bytes: &[u8]| lightcraft_meta::extract(bytes).artist;
@@ -5064,7 +5195,8 @@ fn settings_dialog_by_keyboard_and_clicks() {
         assert_eq!(budget(), 1024 << 20, "applied through app.memoryBudget");
         h.request("ui.clickWidget", json!({"id": "button:settingsMemory-0"}), t);
         h.step();
-        let automatic = (default_budget() >> 20) << 20;
+        // automatic sends `mb: 0`: the engine's own default, not rounded to a whole MB (#3072)
+        let automatic = default_budget();
         assert_eq!(h.app.session.media.budget(), cache_share(automatic), "back to automatic");
         assert_eq!(budget(), automatic, "back to automatic");
     }
@@ -5331,6 +5463,8 @@ fn trackpad_navigation_keeps_the_image_cursor_between_events() {
         ("mixerPicker", egui::CursorIcon::Crosshair),
         ("colorRange", egui::CursorIcon::Crosshair),
         ("pointColor", egui::CursorIcon::Crosshair),
+        ("negBase", egui::CursorIcon::Crosshair),
+        ("negGray", egui::CursorIcon::Crosshair),
         ("tat:curve", egui::CursorIcon::ResizeVertical),
     ] {
         h.app.ui.tool = tool.into();
