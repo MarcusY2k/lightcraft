@@ -2679,7 +2679,8 @@ fn dialog_smart_album_command(app: &mut LightcraftApp, _id: &str, p: &Value) -> 
         .get("id")
         .and_then(Value::as_u64)
         .and_then(|id| app.session.catalog.album(lightcraft_catalog::AlbumId(id)).filter(|a| a.is_smart()).cloned());
-    app.ui.dialog = Some(match album {
+    let library = app.session.library_generation();
+    let dialog = match album {
         Some(a) => Dialog::smart_rules(
             Some(a.id.0),
             a.name.clone(),
@@ -2700,7 +2701,8 @@ fn dialog_smart_album_command(app: &mut LightcraftApp, _id: &str, p: &Value) -> 
             lightcraft_catalog::RuleSet { rules: vec![crate::panels::rules_editor::new_rule()], ..Default::default() },
             parent_param(p),
         ),
-    });
+    };
+    app.ui.dialog = Some(dialog.asked_in(library));
     Ok(Value::Null)
 }
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Album dialogs keep to the library they were opened in
+- Rename Album and the smart album rules left open while another library opened (from the menu bar, or by an agent)
+  renamed or rewrote the album with the same number in that library. They now change nothing and say why, and a new
+  album, folder or smart album from the filter asked for inside a folder closes with the library it was asked in.
+
 ### Move Files to Trash from automation
 - `photo.trashFiles` removes the selected photos or the photos named in `ids` from the library and moves
   their files and unshared XMP sidecars to the system Trash. This runs immediately, without a confirmation.
