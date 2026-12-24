@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Export Slideshow's running time rolls over to the next minute
+- The Export Slideshow dialog could show a running time of "0:60", for example for 17 photos at 3.5 seconds each.
+  It now shows "1:00".
+
+### Misspelled print colour settings are refused
+- `print.set` and imported print templates now refuse an unknown name inside `job.color`, such as `sixteenbit` for
+  `sixteenBit`, as they already did in every other section. Before, it was ignored and the command reported success.
+  Names inside `job.color.profile` are still not checked.
+
 ### Full screen stops loading map tiles
 - Opening the full-screen preview or a slideshow over a map no longer leaves the map's queued tiles
   downloading behind the photo: they are dropped a moment after the photo opens. A download already under way
@@ -35,6 +44,12 @@
   top edge of a folder to put it above it, or a folder on the top or bottom half of an album to put it among the
   albums. A list you never ordered still shows its folders first; Sort Contents A–Z goes back to that.
   `album.reorder` takes a `before` of either kind.
+
+### Move the Vectorscope and Waveform where you want them
+- Each scope's settings menu can move it to its own column, below the photo view or into a floating window, and back
+  under the histogram. A scope in its own panel grows with the panel and stays up with any tool open. Its place is
+  remembered. For agents and scripts, the new `view.scopePlace` command does the same.
+  If you save settings in an older version, the scopes return to the histogram when you upgrade again.
 
 ### View > Before/After ticks the Top/Bottom layouts
 - Before/After Top/Bottom and Before/After Split Top/Bottom now have a check mark in the menu while they are on, as
