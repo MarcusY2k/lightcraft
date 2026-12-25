@@ -8,6 +8,12 @@
   tone controls. This is rendering process 31: photos you already edited keep their look until you choose Photo ▸
   Update to Current Process.
 
+### Lightroom catalog crops follow a photo you turned
+- A Lightroom catalog import now turns an edited photo's crop with the Rotate Left or Rotate Right you gave
+  the photo in LightCraft, as it already did for its masks and for photos Lightroom marks untouched. This
+  covers a photo updated from the catalog and a new virtual copy of a photo you turned. Before, the crop was
+  placed as if the photo were not turned, so it cut a different part of the picture.
+
 ### Smoother slider drags in large libraries
 - Adjusting exposure now keeps the grid layout, date headers and stack badges in place. LightCraft also
   reuses the photo list and sidebar counts when the edit cannot change them.
@@ -16,11 +22,21 @@
 
 ## 0.24.0 (2026-12-24)
 
+### Faces stay on the GPU after it once runs out of memory
+- When the GPU had no memory left for a face model's data, every face model went on with the CPU until LightCraft was
+  restarted. Now only that model does, and the others keep using the GPU (issue #6600).
+
 ### Album dialogs keep to the library they were opened in
 - Rename Album left open while another library opened (from the menu bar, or by an agent) renamed the album with the
   same number in that library, and a new smart album was made there with rules that could name that library's albums.
   Both now change nothing and say why, and a new album, folder or smart album from the filter asked for inside a folder
   closes with the library it was asked in.
+
+### No more pink skin and neon greens from a photo with few colours
+- LightCraft learns a raw's starting colour from the JPEG the camera stored in it. An indoor flash photo that is mostly
+  skin could teach it a colour that fitted the skin but turned blown skin pink and leaves neon green. Such a colour is
+  now refused, and the photo starts from the measured colour of its camera where LightCraft has one (a Nikon D800E, for
+  example), or from the neutral look (issue #6584).
 
 ### A preset's preview on the next photo
 - Resting the pointer on a preset or profile now previews it on every photo. After a preview on one photo, the same
@@ -39,6 +55,13 @@
   destination or in the backup folder is no longer the same. A large import in the app moves its files in groups:
   a pair that falls into two groups can still leave its sidecar on the card, and
   the earlier group can report it as kept even when the later group removes it.
+
+### An export preset no longer overrides the size you ask for
+- Exporting with a preset and a size of your own, for example `app.export {"preset": "JPEG (Small)", "percent": 50}`
+  from an agent or a script, now exports at the size you gave. Before, the preset's own size could win: a built-in
+  preset's long edge over a `shortEdge`, `megapixels` or `percent`, and one saved from the Export dialog with a size
+  over every size but a `resize` object, `longEdge: 0` (full size) included, with no error. The rest of the preset still
+  applies.
 
 ### A smart album's summary names its Type, album and import date
 - The **Matches:** line of New Smart Album, a smart album's tooltip in the sidebar and `rulesText` in `albums.list`
