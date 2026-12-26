@@ -494,6 +494,9 @@ fn keeps_photo_server_open(_d: &crate::state::Dialog) -> bool {
 
 /// Why `ui.set` refuses the UI state `u` it was asked for, if it does.
 fn ui_set_refusal(app: &LightcraftApp, u: &crate::UiState, asked_for: &Value) -> Option<String> {
+    if asked_for.get("clickZoom").is_some() && !crate::state::CLICK_ZOOMS.contains(&u.click_zoom) {
+        return Some(format!("ui.set: clickZoom must be one of {:?}", crate::state::CLICK_ZOOMS));
+    }
     if !u.lab_channels.contains(&true) {
         return Some("ui.set: keep at least one Lab channel visible".to_string());
     }
@@ -610,13 +613,15 @@ fn execute(app: &mut LightcraftApp, ctx: &egui::Context, req: &ControlRequest) -
         return started;
     }
     // a Redo of Convert to DNG that must read the DNG again first is answered when the redo is done or refused,
-    // not with `pending` before the catalog has changed (the task that checks the DNG takes the reply)
-    if id == "edit.redo" {
+    // not with `pending` before the catalog has changed (the task that checks the DNG takes the reply). So is an Undo
+    // or Redo of Move Files to Trash, once its files have moved
+    let history = matches!(id, "edit.undo" | "edit.redo");
+    if history {
         app.tasks.reply_later = Some(req.reply.clone());
     }
     let r = app.run(id, params);
     ctx.request_repaint();
-    if app.tasks.reply_later.take().is_none() && id == "edit.redo" && r.is_ok() {
+    if app.tasks.reply_later.take().is_none() && history && r.is_ok() {
         return Outcome::Later;
     }
     wrap(r)
@@ -624,6 +629,9 @@ fn execute(app: &mut LightcraftApp, ctx: &egui::Context, req: &ControlRequest) -
 
 /// `ui.dialog.confirm`: the open dialog's OK button.
 fn confirm_dialog(app: &mut LightcraftApp, ctx: &egui::Context) -> Outcome {
+    if crate::panels::trash_files::checking(app) {
+        return err(crate::i18n::tr(crate::panels::trash_files::CHECKING));
+    }
     match app.ui.dialog.take() {
         Some(mut d) => {
             let r = crate::dialogs::confirm_open_dialog(app, &mut d);
@@ -751,6 +759,7 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context, req: &ControlRequest
             }
             match serde_json::from_value::<crate::UiState>(v) {
                 Ok(mut u) => {
+                    u.settle_click_zoom(p);
                     u.resolve_language();
                     if let Some(refused) = ui_set_refusal(app, &u, p) {
                         return err(refused);
