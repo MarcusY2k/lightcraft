@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+### A folder made with New Folder on Disk… appears in Folders at once
+- Right-click a folder, choose New Folder on Disk…, name it and Create: the new folder now has its own row in Folders
+  straight away, with 0 photos, and the sidebar scrolls to it (it is not chosen, so the photos you selected to move
+  into it stay selected). Before, no row appeared until a photo was in the folder, so there was
+  nothing to move photos into. Move Selected Photos Here and dragging photos onto the row work on the
+  empty folder, and it stays one row as it gains photos. If every photo later leaves it, the row stays
+  (it is yours) until you choose Remove from Library on it, which takes the row away, and Undo brings it back; Undo
+  of the creation removes the folder and its row, Redo brings both back. Renaming or moving the folder in
+  LightCraft takes the row along. A folder you rename or delete outside LightCraft keeps its row, empty, like a folder
+  whose photos are missing.
+  The catalog format is now version 41 (`FolderRecord.made`). Once this version has opened a library, older versions
+  refuse it, as with every format change.
+
+### Import review: photos beside the options
+- The import review is two panes, the photos and the options, and each scrolls on its own. The window around them doesn't
+  scroll, so importing from a camera shows several rows of photos in an ordinary window instead of one (#7203).
+- The window opens larger. In one too narrow for two columns the options are below the photos.
+
+### Two-finger swipes pan with a brush open
+- On macOS, with the Remove tool or the Masking brush, a two-finger swipe on a trackpad or a Magic Mouse now pans
+  the zoomed photo in any direction, as it does with no tool open. It used to resize the brush, or the Remove spot
+  under the pointer (#7215). The mouse wheel, `[` and `]` still change the brush size. Windows and Linux don't report
+  whether a scroll is a swipe, so there it still resizes.
+- On macOS, a swipe that starts right after a turn of the mouse wheel now pans instead of carrying on the wheel's zoom.
+
+### Large libraries
+- The catalog takes less space on disk: a photo's record states only what was set (no empty fields, no default develop
+  settings). A synthetic test photo with no metadata went from 3.2 kB to 0.2 kB. The saving depends on your photos:
+  camera metadata and edits are still stored, and settings with an AI mask are still stored whole in the main catalog
+  file. Edits, history steps and versions are stored as what differs from the defaults.
+- Compact records were introduced in catalog format 39. Libraries are upgraded when first opened and can't be opened
+  by earlier versions afterwards.
+  Most libraries that can't be upgraded yet (a full disk, a read-only folder) still open, and most changes are written
+  in the full form until the upgrade can be. Changes that need a newer format than the library's (for example an
+  infrared edit in an older library) are not saved until the upgrade succeeds. Writing the full form doesn't make
+  saving work on a full disk. Some libraries must be upgraded before they open: newer settings their old format can't
+  protect, a damaged log, or different stated defaults.
+
 ### Rename and Move to Folder keep a photo's metadata with it
 - Renaming or moving a photo to a name where a different XMP sidecar already sat, one that belonged to no photo
   in your library, reported success but left the photo's own sidecar at the old name, so the photo then read the
@@ -342,7 +380,8 @@
 
 ### Saving works while another program briefly has the file open (Windows)
 - An XMP sidecar, a settings file or the library could fail to save with "Access is denied" when a virus scanner or a
-  backup tool had the old file open just then. LightCraft now tries again for a moment first (issue #6940).
+  backup tool had the old file open just then. LightCraft now tries again for a moment first (issue #6940). The app's
+  own settings file (`ui.json`) waits the same way (issue #7092).
 
 ### A release over a floating panel no longer changes the map underneath
 - In the Map view, letting go of a photo, a pin or a saved location's handle over a floating panel used the map
@@ -452,6 +491,11 @@
 - Undoing with the button still down could make the rest of the drag move another spot. The drag ends now, and the rest
   of it moves nothing (issue #7122).
 
+### Synchronize Folder says what it couldn't take over
+- When a photo's `.xmp` file held something LightCraft couldn't take over, such as a crop it couldn't place,
+  **Synchronize Folder** only said that the metadata was read. The message at the end now sums up what was left out,
+  grouped and capped as after an import; the log has every warning (issue #7232).
+
 ### Build Previews no longer keeps a photo without its camera look
 - A photo with a measured camera look, whose original was offline and whose Smart Preview was too old to show that
   look, was built without it, and that picture was kept as the photo's preview. Such a photo now counts as failed and
@@ -465,6 +509,8 @@
 ### Read Metadata from File no longer applies a sidecar that isn't the photo's any more
 - If the sidecar naming preference changed while the files were read, or a raw with the photo's name was imported, the
   photo got what the other sidecar said. It is now left as it is and listed as failed, to be read again (issue #7187).
+- The same goes for a folder's metadata read in the background: a photo read before such a change is left as it is
+  (issue #7271).
 
 ### Open Original no longer holds up the window
 - Photo ▸ Edit In ▸ Open Original in Other Editor now looks for the original files in the background, so the window
@@ -498,6 +544,11 @@
 - An Apple ProRAW photo taken upright got its **Camera Local Tone Mapping** in the wrong places since 0.22.0: one side
   too bright, the other too dark. The camera's gains are on the right parts of the picture again, also for a DNG with a
   crop of its own. The previews of photos that use it are made again (issue #7278).
+
+### Choosing an aspect that crops nothing leaves other photos' crops alone
+- With Auto Sync on, choosing the **Original** crop aspect on an uncropped 6048 × 4024 photo no longer resets the crops
+  of the other selected photos, and the photo itself no longer counts as cropped. A few other sizes had the same
+  rounding, such as 7728 × 5152 with 3 × 2 (issue #7398).
 
 ### Locate Missing File says when a raw keeps its embedded preview
 - A raw shown from its embedded preview is developed from its raw data once a version of LightCraft can read it. When
@@ -1383,6 +1434,16 @@
   grid scrolled to where the photos used to be. If the active photo was on screen, the grid scrolls to wherever it
   landed (the filmstrip follows it too); if you had scrolled away from it, the grid starts at the top of the new
   arrangement. Rating or editing a photo under a sort it affects still never moves the scroll position.
+
+### Memory follows a container's limit
+- On Linux, LightCraft now sizes its caches from the memory limit of the container, Flatpak, systemd scope or CI
+  runner it runs in, when that is less than the computer's memory (issue #3072). It used to size them for the whole
+  computer, so it could use more than the limit allows and be stopped. Photo merges, and exports enlarged past a
+  photo's own size, also check against the limit whether they fit in memory.
+- The automatic size in Settings ▸ Performance ▸ Memory for caches is a quarter of that memory, at most 1.5 GB, and
+  it no longer has a 256 MB minimum. So on Linux and macOS, a computer with less than 1 GB of memory gets a smaller
+  cache than before: 128 MB with 512 MB of memory, where it used to get 256 MB. On Windows the automatic size is
+  still 1.5 GB.
 
 ## 0.23.0 (2026-12-13)
 
