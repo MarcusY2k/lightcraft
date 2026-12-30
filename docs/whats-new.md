@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Storage Craft: open photos and keep every saved edit as a version
+- File ▸ Storage Craft… connects with your Craft ID, opens photos stored in Storage Craft and adds the photo you are on.
+  Edits you save to its XMP file are sent back as versions; the photo itself is never changed. When someone else saved
+  edits first, both are kept and you choose which one is current. If the photo changed after the edits were made, LightCraft
+  says so. Edits saved while you are offline or signed out are sent after you connect again. See `docs/storage-craft.md`.
+
 ### A folder made with New Folder on Disk… appears in Folders at once
 - Right-click a folder, choose New Folder on Disk…, name it and Create: the new folder now has its own row in Folders
   straight away, with 0 photos, and the sidebar scrolls to it (it is not chosen, so the photos you selected to move
